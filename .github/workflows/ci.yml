@@ -22,45 +22,67 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install tools
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y shellcheck jq nodejs dash
 
       - name: Validate JSON (menu.d & acl.d)
+        shell: bash
         run: |
+          set -euo pipefail
           jq empty root/usr/share/luci/menu.d/luci-app-cfip.json
           jq empty root/usr/share/rpcd/acl.d/luci-app-cfip.json
 
       - name: Syntax check LuCI JS
-        run: node --check htdocs/luci-static/resources/view/cfip/main.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check htdocs/luci-static/resources/view/cfip/main.js
 
       - name: Shell syntax (dash -n)
+        shell: bash
         run: |
-          set -e
-          for f in \
+          set -euo pipefail
+          targets=()
+          for p in \
             root/etc/init.d/cfip \
             root/etc/uci-defaults/99_cfip \
             root/usr/libexec/rpcd/luci.cfip \
-            root/usr/libexec/cfip/*.sh \
             tests/test_cfip.sh \
-            install.sh install-mirror.sh 2>/dev/null
+            tests/verify_adapt_skeleton.sh \
+            install.sh \
+            install-mirror.sh
           do
-            [ -f "$f" ] || continue
+            [ -f "$p" ] && targets+=("$p")
+          done
+          if [ -d root/usr/libexec/cfip ]; then
+            while IFS= read -r -d '' f; do
+              targets+=("$f")
+            done < <(find root/usr/libexec/cfip -type f -name '*.sh' -print0)
+          fi
+          for f in "${targets[@]}"; do
             echo "dash -n $f"
             dash -n "$f"
           done
 
       - name: Makefile PKGARCH check
+        shell: bash
         run: |
+          set -euo pipefail
           grep -q 'LUCI_PKGARCH:=all' Makefile
           echo "LUCI_PKGARCH is all (noarch) — OK"
 
       - name: Optional shellcheck
+        shell: bash
         run: |
           shellcheck -s dash root/usr/libexec/cfip/*.sh root/usr/libexec/rpcd/luci.cfip || true
 
       - name: Unit tests (if present)
+        shell: bash
         run: |
+          set -euo pipefail
           if [ -f tests/test_cfip.sh ]; then
             dash tests/test_cfip.sh || true
           fi
@@ -74,17 +96,19 @@ jobs:
           path: src-repo
 
       - name: Install build deps
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y build-essential clang flex bison g++ gawk \
-            gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig \
+            gettext git libncurses-dev libssl-dev python3-setuptools rsync swig \
             unzip zlib1g-dev file wget zstd jq
 
       - name: Resolve and cache SDK
         id: sdk
+        shell: bash
         run: |
           set -euo pipefail
-          # Try ImmortalWrt snapshots first, then OpenWrt snapshots
           CANDIDATES="
           https://downloads.immortalwrt.org/snapshots/targets/${SDK_TARGET}/${SDK_SUBTARGET}
           https://downloads.openwrt.org/snapshots/targets/${SDK_TARGET}/${SDK_SUBTARGET}
@@ -94,7 +118,6 @@ jobs:
           for base in $CANDIDATES; do
             echo "Trying $base/sha256sums"
             if curl -fsSL --connect-timeout 15 --max-time 60 "$base/sha256sums" -o sha256sums 2>/dev/null; then
-              # Prefer *sdk*qualcommbe*ipq95xx*.tar.zst
               SDK_TAR=$(awk '/sdk.*qualcommbe.*ipq95xx.*\.tar\.zst$/{print $2; exit}' sha256sums | sed 's/^\*//')
               if [ -z "$SDK_TAR" ]; then
                 SDK_TAR=$(awk '/sdk.*\.tar\.zst$/{print $2; exit}' sha256sums | sed 's/^\*//')
@@ -117,6 +140,7 @@ jobs:
           echo "Using SDK URL: ${BASE_URL}/${SDK_TAR}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download SDK
+        shell: bash
         run: |
           set -euo pipefail
           curl -fsSL --connect-timeout 30 --max-time 600 "${BASE_URL}/${SDK_TAR}" -o "${SDK_TAR}"
@@ -126,6 +150,7 @@ jobs:
           rm -f "${SDK_TAR}"
 
       - name: Stage package and feeds
+        shell: bash
         run: |
           set -euo pipefail
           cd openwrt-sdk
@@ -141,6 +166,7 @@ jobs:
           chmod +x "package/${PKG_NAME}/root/usr/libexec/cfip/"*.sh || true
 
       - name: Build apk only
+        shell: bash
         run: |
           set -euo pipefail
           cd openwrt-sdk
@@ -163,7 +189,9 @@ jobs:
           test -n "$(ls ../dist/${PKG_NAME}*.apk 2>/dev/null)"
 
       - name: SHA256 summary
+        shell: bash
         run: |
+          set -euo pipefail
           cd dist
           sha256sum ${PKG_NAME}*.apk | tee SHA256SUMS
           echo "### SHA256" >> "$GITHUB_STEP_SUMMARY"
